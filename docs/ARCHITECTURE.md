@@ -142,6 +142,7 @@ flowchart LR
 
 - **One query** returns all tables as JSON, cached for 60 s and cleared on every write. Supabase page loads went from 2.9 s to ~80 ms.
 - **Auto-seed:** if `deals` is missing, the API runs `seed.sql` + `security.sql`. That's how a fresh Supabase project works with no manual steps.
+- **Browse the local database:** `docker compose --profile tools up` starts Adminer at http://localhost:8080 (server `db`, user and password `postgres`, database `str`). For Supabase, use its Table Editor.
 - **RLS** is on for every table with no policies, so the public Supabase Data API sees nothing. The API connects as the owner.
 
 ## ⚙️ Config (`.env`)

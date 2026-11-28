@@ -14,6 +14,7 @@ docker compose run --rm api pytest     # ✅ 39 tests
 No setup needed: a local Postgres loads the seed data on first start. **Optional** (in `.env`, see [`.env.example`](.env.example)):
 - ☁️ **Supabase:** set `DATABASE_URL`. Tables, seed data and RLS are created automatically on first start.
 - 🤖 **LLM:** set `GEMINI_API_KEY` (free), `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`. Without a key the app runs on rules only.
+- 🔍 **See the local database:** `docker compose --profile tools up`, then open http://localhost:8080 (Adminer; server `db`, user and password `postgres`, database `str`).
 
 ## 🗺️ Where to look
 

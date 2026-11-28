@@ -53,3 +53,17 @@ services:
         condition: service_healthy
     ports:
       - "3000:3000"
+
+  # Optional database viewer for the LOCAL Postgres. Not started by default.
+  # Run: docker compose --profile tools up   then open http://localhost:8080
+  # Login: System PostgreSQL, Server db, Username postgres, Password postgres, Database str
+  adminer:
+    image: adminer:4
+    profiles: ["tools"]
+    environment:
+      ADMINER_DEFAULT_SERVER: db
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
