@@ -401,7 +401,7 @@ def recommend(client_id: str, snap: dict, signals: ClientSignals | None = None, 
     for f in liked:
         ex = next((e for e in excluded if e["deal_id"] == f["deal_id"]), None)
         if ex:
-            why = "; ".join(b["detail"] for b in ex["rules"])
+            why = "; ".join(b["detail"].rstrip(".") for b in ex["rules"]) + "."
             notes.append(f"Client liked {f['deal_id']}, but it fails a hard rule for them: {why}")
     if signals.strength("prefer_waterfront") >= 2 and not any(deal_info[d]["feats"]["waterfront"] for d in eligible):
         notes.append("Client says being on the water is a must, but no waterfront deal passes their hard rules right now; "
