@@ -9,6 +9,7 @@ services:
       POSTGRES_DB: str
     volumes:
       - ./data/seed.sql:/docker-entrypoint-initdb.d/01-seed.sql:ro
+      - ./data/security.sql:/docker-entrypoint-initdb.d/02-security.sql:ro
     ports:
       - "5433:5432"
     healthcheck:

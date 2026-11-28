@@ -7,6 +7,7 @@ engine never knows where the data came from.
 from __future__ import annotations
 
 import json
+import os
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -32,8 +33,24 @@ class PostgresRepository:
         from psycopg.rows import dict_row
         from psycopg_pool import ConnectionPool
 
+        self.database_url = database_url
+        self.ensure_seeded()
         self.pool = ConnectionPool(database_url, min_size=1, max_size=5,
-                                   kwargs={"row_factory": dict_row}, open=True)
+                                   kwargs={"row_factory": dict_row, "prepare_threshold": None}, open=True)
+
+    def ensure_seeded(self) -> None:
+        """Load seed.sql into an empty database (for example a new Supabase project).
+
+        Local Docker Postgres is seeded by its init scripts, so this does nothing there.
+        """
+        import psycopg
+
+        data_dir = Path(os.getenv("DATA_DIR", Path(__file__).resolve().parents[2] / "data"))
+        with psycopg.connect(self.database_url, autocommit=True) as conn:
+            if conn.execute("SELECT to_regclass('public.deals')").fetchone()[0] is not None:
+                return
+            for name in ("seed.sql", "security.sql"):
+                conn.execute((data_dir / name).read_text())
 
     def snapshot(self) -> dict:
         order = {"feedback": "created_at, id", "call_summaries": "call_date, id"}
