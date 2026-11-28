@@ -100,3 +100,26 @@ def test_budget_mention_is_not_accepted_as_cash_cap(snap, client05):
     text = json.dumps({"signals": [{"kind": "cash_cap", "source_id": onboarding["id"],
                                     "quote": "Budget around $275K", "value": 275000}]})
     assert llm.parse_and_validate(text, sources, snap["markets"], "t") == []
+
+
+def test_llm_cannot_add_markets_the_text_never_names(snap):
+    """Real Gemini output: it called Blue Ridge GA and four Florida markets 'a drive from northern NJ'."""
+    c = next(c for c in snap["clients"] if c["id"] == "C-01")
+    calls = [x for x in snap["call_summaries"] if x["client_id"] == "C-01"]
+    sources = llm.client_sources(c, calls, [])
+    call = next(s for s in sources if "northern NJ" in s["text"])
+    text = json.dumps({"signals": [
+        {"kind": "drive_markets", "source_id": call["id"], "quote": "Wants a drive-to place from northern NJ",
+         "value": ["M-01", "M-03", "M-08", "M-09", "M-10", "M-11"]},
+        {"kind": "prefer_market", "source_id": call["id"], "quote": "ideally the Poconos", "value": ["M-01", "M-02"]},
+    ]})
+    out = llm.parse_and_validate(text, sources, snap["markets"], "test")
+    assert [(s.kind, s.value) for s in out] == [("drive_markets", ["M-01"]), ("prefer_market", ["M-01"])]
+    # the same check runs on signals saved before this fix
+    assert llm.recheck([s for s in out], snap["markets"])[0].value == ["M-01"]
+
+
+def test_a_region_is_not_the_whole_state(snap):
+    named = llm.markets_named("Wants a second on the water, Florida panhandle or Gulf coast.", snap["markets"])
+    assert "M-11" not in named  # Saint Augustine is on the Atlantic side
+    assert {"M-08", "M-09", "M-10"} <= named

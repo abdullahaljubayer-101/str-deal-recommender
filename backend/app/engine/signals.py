@@ -124,7 +124,9 @@ def read_client_text(text: str, source: str) -> list[Signal]:
         if m and "cash" in t:
             add("cash_cap", s, int(m.group(1)) * 1000, 2.0)
         mk = _markets_in(s)
-        if mk:
+        if mk and re.search(r"\bowns?\b|already (?:owns?|has)", t):
+            pass  # "Owns one STR in Bradenton" is a property they have, not a market they want
+        elif mk:
             if "not interested" in t:
                 add("avoid_market", s, mk)
             elif "only if" in t:
@@ -172,6 +174,9 @@ def read_client_text(text: str, source: str) -> list[Signal]:
             dm = re.search(r"(?:by|closes)\s+((?:" + MONTHS + r")\s+\d{1,2})", t)
             if dm:
                 add("deadline", s, dm.group(1).title(), 2.0)
+        if "this tax year" in t or "this year's taxes" in t:
+            # first-year depreciation only counts if the house is bought and placed in service by Dec 31
+            add("deadline", s, "December 31", 1.0)
         if re.search(r"looks? the same|every other cabin", t):
             add("avoid_generic_cabin", s)
     return out

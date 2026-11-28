@@ -8,7 +8,7 @@ Next.js 15 (TypeScript, shadcn/ui, Tailwind) · FastAPI · Postgres (local) or S
 
 ```bash
 docker compose up --build                  # web: http://localhost:3000   api: http://localhost:8000/docs
-docker compose run --rm api pytest         # 32 tests: deal math, hard rules, ranking, API, LLM validation
+docker compose run --rm api pytest         # 38 tests: deal math, hard rules, ranking, API, LLM validation
 ```
 
 That is all you need. It uses a local Postgres container and loads `data/seed.sql` on first start. There are two optional extras, set in `.env` (see `.env.example`):
@@ -27,10 +27,11 @@ That is all you need. It uses a local Postgres container and loads `data/seed.sq
    - lifestyle: turnkey and light setup, then low-case CoC
 
    The rest is **fit points**, each with a one-line reason: preferred market +15, favorite setting +8 and least favorite -10, wow factors, renovation appetite, and lessons from feedback (liked deals in the same market or with shared features, things they complained about).
-4. **Part B: what clients say.** Comments and call summaries become a fixed list of about 25 signals, such as `cash_cap`, `prefer_market`, `avoid_setting`, `prefer_waterfront`, `avoid_heavy_renovation`, `deadline` and `question`. Each signal keeps its quote. Rules (regex) always run. The LLM, if set, adds signals but must use the same list and quote the source text exactly, and anything that fails validation is dropped. The UI then shows:
+4. **Part B: what clients say.** Comments and call summaries become a fixed list of about 25 signals, such as `cash_cap`, `prefer_market`, `avoid_setting`, `prefer_waterfront`, `avoid_heavy_renovation`, `deadline` and `question`. Each signal keeps its quote. Rules (regex) always run. The LLM, if set, adds signals but must use the same list, quote the source text exactly and only use markets that text names; anything that fails validation is dropped. The UI then shows:
    - notes for the rep (a newer cash cap, a deadline with days left, a preferred market with no passing deal)
    - action items (open questions, "unsure" reactions)
    - a **Where to buy** tab with the top 3 markets and reasons, for clients who aren't sure
+   - **data checks** on each deal card, for things that don't add up (revenue far above comps, "turnkey" with a $102K setup plan, a pool planned where septic or a slope blocks it)
 5. **Same house, two plans** (D-116 and D-126) shows as one card with the other plan underneath.
 6. **Feedback** is saved to the database and clears the cache, so the next load reflects it. A thumbs down removes the deal and lowers similar ones. A thumbs up boosts similar deals.
 
@@ -38,7 +39,7 @@ That is all you need. It uses a local Postgres container and loads `data/seed.sq
 
 ## Where AI helped
 
-I built this with Claude as a coding assistant and reviewed every change. It helped most with scaffolding, the shadcn components, the SQL snapshot query and test cases. [docs/AI_LOG.md](docs/AI_LOG.md) lists 9 real mistakes it made and how I caught each one. One example: Gemini read "budget around $275K, a little flexible" as a hard cash cap. That would have hidden good deals, so I added a prompt rule plus a validator that requires cap words.
+I built this with Claude as a coding assistant and reviewed every change. It helped most with scaffolding, the shadcn components, the SQL snapshot query and test cases. [docs/AI_LOG.md](docs/AI_LOG.md) lists 10 real mistakes it made and how I caught each one, plus data problems I found in a full review. One example: Gemini read "budget around $275K, a little flexible" as a hard cash cap. That would have hidden good deals, so I added a prompt rule plus a validator that requires cap words.
 
 **LLM cost per client** (one read of about 1,100 tokens in and 350 out, cached until the client's text changes):
 - Gemini 3.1 Flash-Lite, free tier: **$0**

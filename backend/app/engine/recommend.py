@@ -15,7 +15,7 @@ import re
 from datetime import date, datetime
 
 from . import finance
-from .features import deal_features
+from .features import data_checks, deal_features
 from .markets import suggest_markets
 from .normalize import build_town_index, market_for_deal, property_key, resolve_market_phrases
 from .signals import ClientSignals, extract_rules
@@ -138,6 +138,8 @@ def fit_points(client: dict, deal: dict, nums, market: dict | None, market_id: s
         pts.append((8 * spoken[market_id], f"Client brought up {mname} on a call"))
     elif market_id in spoken:
         pts.append((3, f"Client also mentioned {mname} on a call"))
+    if pref_ids and market_id not in pref_ids and market_id not in spoken:
+        pts.append((-6, f"{mname} is outside the markets the client named"))
     drive = signals.markets("drive_markets")
     if market_id in drive:
         pts.append((5, f"{mname} is an easy drive from where the client lives"))
@@ -199,7 +201,7 @@ def fit_points(client: dict, deal: dict, nums, market: dict | None, market_id: s
         if feats["ski"]:
             pts.append((7 * ski, "Ten minutes to ski lifts"))
         else:
-            pts.append((-6 * ski, "No ski access; skiing is what the client wants most"))
+            pts.append((-10 * ski, "No ski access; skiing is what the client wants most"))
     if signals.has("prefer_newer") and feats["newer"]:
         pts.append((4, "Newer build"))
     reno_no = signals.strength("avoid_heavy_renovation") or (1.0 if client.get("renovation_appetite") == "light" else 0.0)
@@ -208,7 +210,10 @@ def fit_points(client: dict, deal: dict, nums, market: dict | None, market_id: s
     if (signals.has("ok_heavy_renovation") or client.get("renovation_appetite") == "heavy") and feats["heavy_renovation"]:
         pts.append((3, "Value-add renovation the client is happy to take on"))
     if client.get("wants_turnkey"):
-        pts.append((5, "Turnkey") if feats["turnkey"] else ((-6, "Not turnkey") if not feats["light_setup"] else (0, "")))
+        if feats["turnkey"]:
+            pts.append((5, "Turnkey"))
+        elif not feats["light_setup"]:
+            pts.append((-6, "Not turnkey"))
     if signals.has("prefer_value"):
         per_bed = float(deal["purchase_price"]) / max(deal_feats["beds"] or 1, 1)
         median = deal_feats["median_price_per_bed"]
@@ -334,7 +339,8 @@ def recommend(client_id: str, snap: dict, signals: ClientSignals | None = None, 
             fits.append((-8, "Client was unsure about this one; follow up before re-sending"))
         focus_pts = 35 * pctl.get(did, 0.5)
         fit_total = sum(p for p, _ in fits)
-        score = max(0, min(100, round(28 + focus_pts + fit_total)))
+        raw = 28 + focus_pts + fit_total
+        score = max(0, min(100, round(raw)))
         pros = sorted([x for x in fits if x[0] > 0], key=lambda x: -x[0])
         cons = sorted([x for x in fits if x[0] < 0], key=lambda x: x[0])
         lead = focus_reason(focus, d, nums, market, feats)
@@ -352,6 +358,7 @@ def recommend(client_id: str, snap: dict, signals: ClientSignals | None = None, 
             "price": d["purchase_price"],
             "bedrooms": info["beds"], "baths": d.get("baths"),
             "bedrooms_note": info["bed_note"],
+            "data_flags": data_checks(d, market, nums.setup_cost),
             "numbers": nums.as_dict(),
             "est_year1_tax_savings": d.get("est_year1_tax_savings"),
             "highlights": d.get("highlights") or [],
@@ -361,8 +368,11 @@ def recommend(client_id: str, snap: dict, signals: ClientSignals | None = None, 
             "focus_percentile": round(pctl.get(did, 0.5), 2),
             "client_reaction": f["reaction"] if f else None,
             "property_key": property_key(d),
+            "_raw": raw,
         })
-    ranked.sort(key=lambda r: (-r["score"], -r["numbers"]["coc"]["mid"]))
+    ranked.sort(key=lambda r: (-r["_raw"], -r["numbers"]["coc"]["mid"]))  # raw score breaks ties at 100
+    for r in ranked:
+        r.pop("_raw")
 
     # Same house, different plans: show the best plan, attach the others
     seen: dict[str, dict] = {}
@@ -389,6 +399,10 @@ def recommend(client_id: str, snap: dict, signals: ClientSignals | None = None, 
         notes.append(f"Preference \"{phrase}\" is not a market we have deals in; treated as a soft preference.")
     for phrase in avoid_unmatched:
         notes.append(f"Avoid list mentions \"{phrase}\", which is not one of our markets, so it removes nothing.")
+    cohost_text = " ".join([client.get("notes") or ""] + [c["summary"] for c in snap["call_summaries"] if c["client_id"] == client_id]).lower()
+    if not client.get("cohost_fee_pct") and re.search(r"co-?host|property manager", cohost_text):
+        notes.append("Profile has a 0% co-host fee, but the client's notes or calls mention using a co-host or manager; "
+                      "cash flow and CoC may be too high. Confirm the fee.")
     for s in signals.of("deadline"):
         days = _days_until(str(s.value), today)
         when = f" ({days} days left)" if days is not None else ""

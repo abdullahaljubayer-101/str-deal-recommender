@@ -143,3 +143,27 @@ def test_unsure_client_gets_market_suggestions(snap):
     sugg = result["market_suggestions"]
     assert len(sugg) == 3
     assert all(s["setting"] == "lake_mountain" for s in sugg)
+
+
+def test_owning_a_house_somewhere_is_not_wanting_another_there(snap):
+    calls = [x for x in snap["call_summaries"] if x["client_id"] == "C-15"]
+    c = next(c for c in snap["clients"] if c["id"] == "C-15")
+    from app.engine.signals import extract_rules
+    sig = extract_rules(c, calls, [])
+    assert not any("Owns one STR" in s.quote for s in sig.of("prefer_market"))
+
+
+def test_rep_sees_data_problems_on_the_deal(snap):
+    res = rec(snap, "C-11")
+    d117 = next(r for r in res["recommendations"] if r["deal_id"] == "D-117")
+    assert any("above the comps" in f for f in d117["data_flags"])
+
+
+def test_zero_cohost_fee_with_a_cohost_in_the_notes_is_flagged(snap):
+    assert any("0% co-host" in n for n in rec(snap, "C-07")["notes"])
+    assert not any("0% co-host" in n for n in rec(snap, "C-01")["notes"])
+
+
+def test_beach_house_is_not_penalized_for_not_being_a_log_cabin(snap):
+    d130 = next(r for r in rec(snap, "C-06")["recommendations"] if r["deal_id"] == "D-130")
+    assert not any("cabin" in x["text"] for x in d130["reasons"])

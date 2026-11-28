@@ -25,7 +25,8 @@ from dataclasses import dataclass
 
 import httpx
 
-from .signals import DEAL_SPECIFIC, SIGNAL_LABELS, ClientSignals, Signal
+from .normalize import REGION_ALIASES, STATE_NAMES
+from .signals import DEAL_SPECIFIC, DRIVE_ORIGINS, SIGNAL_LABELS, ClientSignals, Signal, _markets_in
 
 PROVIDERS = {
     # provider: (key env var, default model, USD per 1M input tokens, USD per 1M output tokens)
@@ -171,6 +172,36 @@ def _norm(t: str) -> str:
     return re.sub(r"\s+", " ", (t or "").lower()).strip(" .\"'")
 
 
+def _has(word: str, text: str) -> bool:
+    return re.search(r"\b" + re.escape(word) + r"\b", text) is not None
+
+
+def markets_named(text: str, markets: list[dict], drive: bool = False) -> set[str]:
+    """Market ids the text actually names (market, town, region or state).
+
+    With drive=True, also the markets within an easy drive of a home area the
+    text names ("Lives in NJ" -> Poconos, Catskills). An LLM market signal may
+    only use these ids, so it can't add a market the client never mentioned.
+    """
+    t = (text or "").lower()
+    found = set(_markets_in(t))
+    for m in markets:
+        if _has(m["name"].lower(), t) or any(_has(town.lower(), t) for town in m.get("towns") or []):
+            found.add(m["id"])
+    for word, ids in sorted(REGION_ALIASES.items(), key=lambda kv: -len(kv[0])):
+        if _has(word, t):
+            found.update(ids)
+            t = re.sub(r"\b" + re.escape(word) + r"\b", " ", t)  # "Florida panhandle" is not all of Florida
+    for name, code in STATE_NAMES.items():
+        if _has(name, t):
+            found.update(m["id"] for m in markets if m["state"] == code)
+    if drive:
+        for word, ids in DRIVE_ORIGINS.items():
+            if _has(word, t):
+                found.update(ids)
+    return found
+
+
 def parse_and_validate(text: str, sources: list[dict], markets: list[dict], extractor: str) -> list[Signal]:
     """Keep only signals that use a known kind, cite a real source and quote it exactly."""
     m = re.search(r"\{.*\}", text or "", re.S)
@@ -190,8 +221,9 @@ def parse_and_validate(text: str, sources: list[dict], markets: list[dict], extr
             continue
         value = item.get("value")
         if kind in ("prefer_market", "avoid_market", "drive_markets"):
-            value = [v for v in (value if isinstance(value, list) else [value]) if v in market_ids]
-            if not value:
+            named = markets_named(src["text"], markets, drive=kind == "drive_markets")
+            value = [v for v in (value if isinstance(value, list) else [value]) if v in market_ids and v in named]
+            if not value:  # e.g. Gemini called Florida "a drive from NJ"; keep only markets the text supports
                 continue
         elif kind == "cash_cap":
             try:
@@ -217,10 +249,32 @@ def parse_and_validate(text: str, sources: list[dict], markets: list[dict], extr
     return out
 
 
+def recheck(signals: list[Signal], markets: list[dict]) -> list[Signal]:
+    """Apply today's checks to signals saved by an older version, so a fix doesn't need a new LLM call."""
+    out = []
+    for s in signals:
+        if s.kind in ("prefer_market", "avoid_market", "drive_markets"):
+            named = markets_named(s.quote, markets, drive=s.kind == "drive_markets")
+            value = [v for v in (s.value or []) if v in named]
+            if not value:
+                continue
+            s = Signal(s.kind, s.source, s.quote, value, s.strength, s.deal_id, s.extractor)
+        elif s.kind == "cash_cap" and not CAP_WORDS.search(s.quote or ""):
+            continue
+        out.append(s)
+    return out
+
+
 def merge(rule_signals: ClientSignals, llm_signals: list[Signal]) -> ClientSignals:
     """Rules first, then anything extra the LLM found (same kind + same source = duplicate)."""
     seen = {(s.kind, s.source, s.deal_id) for s in rule_signals.items}
-    extra = [s for s in llm_signals if (s.kind, s.source, s.deal_id) not in seen]
+    extra, keys = [], set()
+    for s in llm_signals:
+        key = (s.kind, s.source, s.deal_id, json.dumps(s.value, sort_keys=True))
+        if (s.kind, s.source, s.deal_id) in seen or key in keys:
+            continue  # the rules already have it, or the LLM repeated itself
+        keys.add(key)
+        extra.append(s)
     return ClientSignals(rule_signals.items + extra)
 
 

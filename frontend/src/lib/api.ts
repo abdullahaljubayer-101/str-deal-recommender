@@ -49,6 +49,7 @@ export type Recommendation = {
   bedrooms: number | null;
   baths: number | null;
   bedrooms_note: string | null;
+  data_flags?: string[];
   numbers: Numbers;
   est_year1_tax_savings: number | null;
   highlights: string[];

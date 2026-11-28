@@ -57,6 +57,14 @@ export function DealCard({ r, clientId }: { r: Recommendation; clientId: string 
             <Badge key={p.text} variant="warning">{p.points} {p.text}</Badge>
           ))}
         </div>
+        {r.data_flags && r.data_flags.length > 0 && (
+          <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <p className="font-medium">Check the data before sending</p>
+            <ul className="mt-1 list-disc pl-4">
+              {r.data_flags.map((f) => <li key={f}>{f}</li>)}
+            </ul>
+          </div>
+        )}
         {(r.bedrooms_note || r.alternatives?.length || r.other_plans.length > 0) && (
           <div className="space-y-1 text-xs text-muted-foreground">
             {r.bedrooms_note && <p>Note: {r.bedrooms_note}.</p>}

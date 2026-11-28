@@ -19,7 +19,7 @@ def signals_for(client: dict, snap: dict, repo, live: bool) -> tuple[ClientSigna
     status = {"provider": cfg.provider, "model": cfg.model}
     saved = repo.get_llm(client["id"], key)
     if saved:
-        found = [Signal(**s) for s in saved["payload"]]
+        found = llm.recheck([Signal(**s) for s in saved["payload"]], snap["markets"])
         status.update(status="cached", input_tokens=saved["input_tokens"], output_tokens=saved["output_tokens"],
                       cost_usd=round(llm.cost_usd(cfg, saved["input_tokens"], saved["output_tokens"]), 6))
     elif not live:
