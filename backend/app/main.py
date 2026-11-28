@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from .engine.recommend import FOCUS_LABEL, money, recommend
 from .engine.normalize import resolve_market_phrases
-from .engine.signals import extract_rules
+from .insights import signals_for
 from .repository import JsonRepository, PostgresRepository
 
 app = FastAPI(title="STR Deal Recommender", version="1.0.0",
@@ -56,7 +56,8 @@ def list_clients(repo=Depends(get_repo)):
     snap = repo.snapshot()
     out = []
     for c in snap["clients"]:
-        rec = recommend(c["id"], snap)
+        signals, _ = signals_for(c, snap, repo, live=False)  # saved LLM output only, never a live call here
+        rec = recommend(c["id"], snap, signals=signals)
         top = rec["recommendations"][0] if rec["recommendations"] else None
         out.append({
             "id": c["id"], "name": c["name"], "main_focus": c["main_focus"],
@@ -85,7 +86,7 @@ def get_client(client_id: str, repo=Depends(get_repo)):
         "feedback": [{**f, "deal_city": deals.get(f["deal_id"], {}).get("city"),
                       "deal_state": deals.get(f["deal_id"], {}).get("state")} for f in reversed(feedback)],
         "call_summaries": list(reversed(calls)),
-        "signals": [s.as_dict() for s in extract_rules(client, calls, feedback).items],
+        "signals": [s.as_dict() for s in signals_for(client, snap, repo, live=False)[0].items],
         "unmatched_preferences": unmatched,
     }
 
@@ -93,8 +94,11 @@ def get_client(client_id: str, repo=Depends(get_repo)):
 @app.get("/clients/{client_id}/recommendations")
 def get_recommendations(client_id: str, repo=Depends(get_repo)):
     snap = repo.snapshot()
-    _client_or_404(snap, client_id)
-    return recommend(client_id, snap)
+    client = _client_or_404(snap, client_id)
+    signals, llm_status = signals_for(client, snap, repo, live=True)
+    result = recommend(client_id, snap, signals=signals)
+    result["llm"] = llm_status
+    return result
 
 
 class FeedbackIn(BaseModel):

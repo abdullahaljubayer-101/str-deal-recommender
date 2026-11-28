@@ -15,6 +15,22 @@ from pathlib import Path
 
 TABLES = ("markets", "deals", "clients", "feedback", "call_summaries")
 
+# Saved LLM output, one row per client per version of their text. Not part of the seed.
+LLM_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS llm_signals (
+  client_id TEXT NOT NULL REFERENCES clients(id),
+  input_hash TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  payload JSONB NOT NULL,
+  input_tokens INT NOT NULL DEFAULT 0,
+  output_tokens INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (client_id, input_hash)
+);
+ALTER TABLE llm_signals ENABLE ROW LEVEL SECURITY;
+"""
+
 
 def _clean(value):
     if isinstance(value, Decimal):
@@ -49,10 +65,10 @@ class PostgresRepository:
 
         data_dir = Path(os.getenv("DATA_DIR", Path(__file__).resolve().parents[2] / "data"))
         with psycopg.connect(self.database_url, autocommit=True) as conn:
-            if conn.execute("SELECT to_regclass('public.deals')").fetchone()[0] is not None:
-                return
-            for name in ("seed.sql", "security.sql"):
-                conn.execute((data_dir / name).read_text())
+            if conn.execute("SELECT to_regclass('public.deals')").fetchone()[0] is None:
+                for name in ("seed.sql", "security.sql"):
+                    conn.execute((data_dir / name).read_text())
+            conn.execute(LLM_TABLE_SQL)
 
     # All five tables in one round trip. A remote database (Supabase) is ~250 ms away
     # from Dhaka, so five separate queries made every page slow.
@@ -87,6 +103,21 @@ class PostgresRepository:
         self._cache = None  # next read sees the new feedback
         return _clean(dict(row))
 
+    def get_llm(self, client_id: str, input_hash: str) -> dict | None:
+        with self.pool.connection() as conn:
+            return conn.execute("SELECT payload, input_tokens, output_tokens FROM llm_signals "
+                                "WHERE client_id = %s AND input_hash = %s", (client_id, input_hash)).fetchone()
+
+    def put_llm(self, client_id, input_hash, provider, model, payload, t_in, t_out) -> None:
+        from psycopg.types.json import Jsonb
+
+        with self.pool.connection() as conn:
+            conn.execute("INSERT INTO llm_signals (client_id, input_hash, provider, model, payload, input_tokens, output_tokens) "
+                         "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (client_id, input_hash) DO UPDATE "
+                         "SET payload = EXCLUDED.payload, input_tokens = EXCLUDED.input_tokens, "
+                         "output_tokens = EXCLUDED.output_tokens, created_at = now()",
+                         (client_id, input_hash, provider, model, Jsonb(payload), t_in, t_out))
+
     def exists(self, table: str, key: str) -> bool:
         with self.pool.connection() as conn:
             return conn.execute(f"SELECT 1 FROM {table} WHERE id = %s", (key,)).fetchone() is not None
@@ -104,6 +135,7 @@ class JsonRepository:
         self.data = {t: json.loads((data_dir / f"{t}.json").read_text()) for t in TABLES}
         for i, f in enumerate(self.data["feedback"], 1):
             f.setdefault("id", i)
+        self.llm: dict = {}
 
     def snapshot(self) -> dict:
         return json.loads(json.dumps(self.data))
@@ -113,6 +145,12 @@ class JsonRepository:
                "reaction": reaction, "comment": comment or "", "created_at": date.today().isoformat()}
         self.data["feedback"].append(row)
         return dict(row)
+
+    def get_llm(self, client_id, input_hash):
+        return self.llm.get((client_id, input_hash))
+
+    def put_llm(self, client_id, input_hash, provider, model, payload, t_in, t_out):
+        self.llm[(client_id, input_hash)] = {"payload": payload, "input_tokens": t_in, "output_tokens": t_out}
 
     def exists(self, table, key) -> bool:
         return any(r["id"] == key for r in self.data[table])

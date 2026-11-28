@@ -1,0 +1,215 @@
+"""Optional LLM reader for Part B.
+
+The LLM reads the same text as the rule-based reader (onboarding notes, call
+summaries, deal comments) and returns signals from the SAME fixed vocabulary.
+Its output is checked before use:
+  - the signal kind must be in the vocabulary,
+  - the quote must really appear in the source text (no invented quotes),
+  - values are checked (known market ids, sane amounts).
+Results are saved per client and only re-run when that client's text changes,
+so a demo never depends on a live API call. If the API fails, the rules alone
+are used and the page says so.
+
+Providers (plain HTTPS, no SDKs): Gemini (free tier), Claude, OpenAI.
+Pick one with LLM_PROVIDER, or it is chosen from whichever key is set.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+from dataclasses import dataclass
+
+import httpx
+
+from .signals import DEAL_SPECIFIC, SIGNAL_LABELS, ClientSignals, Signal
+
+PROVIDERS = {
+    # provider: (key env var, default model, USD per 1M input tokens, USD per 1M output tokens)
+    "gemini": ("GEMINI_API_KEY", "gemini-3.1-flash-lite", 0.0, 0.0),  # free tier
+    "anthropic": ("ANTHROPIC_API_KEY", "claude-haiku-5-5", 0.10, 0.50),
+    "openai": ("OPENAI_API_KEY", "gpt-5.4-nano", 0.20, 1.25),
+}
+PROMPT_VERSION = "v1"
+TIMEOUT = 30.0
+
+VALUE_HELP = {
+    "cash_cap": "integer dollars, e.g. 320000",
+    "prefer_market": "list of market ids", "avoid_market": "list of market ids", "drive_markets": "list of market ids",
+    "prefer_setting": "one of lake_mountain, beach_coastal, urban_hybrid",
+    "avoid_setting": "one of lake_mountain, beach_coastal, urban_hybrid",
+    "deadline": "date text like 'December 20'",
+}
+
+
+@dataclass
+class LLMConfig:
+    provider: str
+    model: str
+    api_key: str
+    price_in: float
+    price_out: float
+
+
+def config_from_env() -> LLMConfig | None:
+    wanted = (os.getenv("LLM_PROVIDER") or "").strip().lower()
+    order = [wanted] if wanted in PROVIDERS else ["anthropic", "openai", "gemini"]
+    if wanted in ("off", "none", "rules"):
+        return None
+    for name in order:
+        key_env, model, p_in, p_out = PROVIDERS[name]
+        key = os.getenv(key_env, "").strip()
+        if key and not key.startswith("your-"):
+            return LLMConfig(name, os.getenv("LLM_MODEL") or model, key,
+                             float(os.getenv("LLM_PRICE_IN", p_in)), float(os.getenv("LLM_PRICE_OUT", p_out)))
+    return None
+
+
+def client_sources(client: dict, calls: list[dict], feedback: list[dict]) -> list[dict]:
+    """Every piece of client text, with an id the LLM must cite."""
+    out = []
+    if client.get("notes"):
+        out.append({"id": "N1", "source": "onboarding notes", "text": client["notes"], "deal_id": None, "reaction": None})
+    for i, c in enumerate(sorted(calls, key=lambda c: c["call_date"]), 1):
+        out.append({"id": f"C{i}", "source": f"call {c['call_date']}", "text": c["summary"], "deal_id": None, "reaction": None})
+    for i, f in enumerate(feedback, 1):
+        if f.get("comment"):
+            word = "thumbs up" if f["reaction"] == "up" else "thumbs down"
+            out.append({"id": f"F{i}", "source": f"{word} on {f['deal_id']}", "text": f["comment"],
+                        "deal_id": f["deal_id"], "reaction": f["reaction"]})
+    return out
+
+
+def input_hash(sources: list[dict], cfg: LLMConfig) -> str:
+    raw = json.dumps([PROMPT_VERSION, cfg.provider, cfg.model, [(s["id"], s["text"], s["reaction"]) for s in sources]])
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
+def build_prompt(client: dict, sources: list[dict], markets: list[dict]) -> tuple[str, str]:
+    kinds = "\n".join(f"- {k}: {v}" + (f" (value: {VALUE_HELP[k]})" if k in VALUE_HELP else "")
+                      for k, v in SIGNAL_LABELS.items())
+    mk = "\n".join(f"- {m['id']}: {m['name']}, {m['state']} (towns: {', '.join(m['towns'])})" for m in markets)
+    system = (
+        "You read notes about a short-term rental investor and extract signals that help rank property deals. "
+        "Only use the signal kinds listed. Only report what the text actually says; do not guess. "
+        "Each signal must cite one source id and copy a short exact quote from that source. "
+        "Use strength 2 only when the client says something is a must or the most important thing, "
+        "0.5 when it is a backup or conditional, otherwise 1. Reply with JSON only."
+    )
+    lines = "\n".join(f"[{s['id']}] ({s['source']}) {s['text']}" for s in sources)
+    user = (
+        f"Signal kinds:\n{kinds}\n\nMarkets:\n{mk}\n\n"
+        f"Client profile: main focus {client.get('main_focus')}, renovation appetite {client.get('renovation_appetite')}, "
+        f"stated markets {client.get('market_preferences')}.\n\nSources:\n{lines}\n\n"
+        'Return {"signals": [{"kind": "...", "source_id": "...", "quote": "...", "value": null, "strength": 1}]}'
+    )
+    return system, user
+
+
+def _post(url: str, headers: dict, body: dict) -> dict:
+    for attempt in range(2):
+        r = httpx.post(url, headers=headers, json=body, timeout=TIMEOUT)
+        if r.status_code == 429 and attempt == 0:  # free-tier rate limit: wait once and retry
+            time.sleep(6)
+            continue
+        r.raise_for_status()
+        return r.json()
+    r.raise_for_status()
+    return {}
+
+
+def call_llm(cfg: LLMConfig, system: str, user: str) -> tuple[str, int, int]:
+    """Returns (text, input_tokens, output_tokens)."""
+    if cfg.provider == "gemini":
+        data = _post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{cfg.model}:generateContent",
+            {"x-goog-api-key": cfg.api_key},
+            {"systemInstruction": {"parts": [{"text": system}]},
+             "contents": [{"role": "user", "parts": [{"text": user}]}],
+             "generationConfig": {"responseMimeType": "application/json", "temperature": 0}},
+        )
+        text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
+        usage = data.get("usageMetadata", {})
+        return text, usage.get("promptTokenCount", 0), usage.get("candidatesTokenCount", 0)
+    if cfg.provider == "anthropic":
+        data = _post(
+            "https://api.anthropic.com/v1/messages",
+            {"x-api-key": cfg.api_key, "anthropic-version": "2023-06-01"},
+            {"model": cfg.model, "max_tokens": 4000, "system": system,
+             "messages": [{"role": "user", "content": user}]},
+        )
+        text = "".join(b.get("text", "") for b in data["content"] if b.get("type") == "text")
+        usage = data.get("usage", {})
+        return text, usage.get("input_tokens", 0), usage.get("output_tokens", 0)
+    data = _post(
+        "https://api.openai.com/v1/chat/completions",
+        {"Authorization": f"Bearer {cfg.api_key}"},
+        {"model": cfg.model, "response_format": {"type": "json_object"},
+         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]},
+    )
+    usage = data.get("usage", {})
+    return data["choices"][0]["message"]["content"], usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
+
+
+def _norm(t: str) -> str:
+    return re.sub(r"\s+", " ", (t or "").lower()).strip(" .\"'")
+
+
+def parse_and_validate(text: str, sources: list[dict], markets: list[dict], extractor: str) -> list[Signal]:
+    """Keep only signals that use a known kind, cite a real source and quote it exactly."""
+    m = re.search(r"\{.*\}", text or "", re.S)
+    if not m:
+        return []
+    try:
+        raw = json.loads(m.group(0)).get("signals", [])
+    except json.JSONDecodeError:
+        return []
+    by_id = {s["id"]: s for s in sources}
+    market_ids = {mk["id"] for mk in markets}
+    out = []
+    for item in raw if isinstance(raw, list) else []:
+        kind, src = item.get("kind"), by_id.get(item.get("source_id"))
+        quote = str(item.get("quote") or "")
+        if kind not in SIGNAL_LABELS or not src or not quote or _norm(quote) not in _norm(src["text"]):
+            continue
+        value = item.get("value")
+        if kind in ("prefer_market", "avoid_market", "drive_markets"):
+            value = [v for v in (value if isinstance(value, list) else [value]) if v in market_ids]
+            if not value:
+                continue
+        elif kind == "cash_cap":
+            try:
+                value = int(float(value))
+            except (TypeError, ValueError):
+                continue
+            if not 50_000 <= value <= 5_000_000:
+                continue
+        elif kind in ("prefer_setting", "avoid_setting"):
+            if value not in ("lake_mountain", "beach_coastal", "urban_hybrid"):
+                continue
+        elif kind != "deadline":
+            value = None
+        try:
+            strength = float(item.get("strength", 1))
+        except (TypeError, ValueError):
+            strength = 1.0
+        strength = 2.0 if strength >= 2 else (0.5 if strength <= 0.5 else 1.0)
+        deal_id = src["deal_id"] if kind in DEAL_SPECIFIC else None
+        if kind in DEAL_SPECIFIC and not deal_id:
+            continue
+        out.append(Signal(kind, src["source"], src["text"], value, strength, deal_id, extractor))
+    return out
+
+
+def merge(rule_signals: ClientSignals, llm_signals: list[Signal]) -> ClientSignals:
+    """Rules first, then anything extra the LLM found (same kind + same source = duplicate)."""
+    seen = {(s.kind, s.source, s.deal_id) for s in rule_signals.items}
+    extra = [s for s in llm_signals if (s.kind, s.source, s.deal_id) not in seen]
+    return ClientSignals(rule_signals.items + extra)
+
+
+def cost_usd(cfg: LLMConfig, tokens_in: int, tokens_out: int) -> float:
+    return tokens_in / 1e6 * cfg.price_in + tokens_out / 1e6 * cfg.price_out

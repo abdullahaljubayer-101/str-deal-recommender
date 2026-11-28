@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AlertTriangle, CheckCircle2, Compass, Lightbulb, MessageSquareQuote, Phone, ThumbsDown, ThumbsUp } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, type RecommendationsResponse } from "@/lib/api";
 import { FOCUS, money, pct, RULE, SETTING } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -169,6 +169,7 @@ export default async function ClientPage({
               <CardHeader>
                 <CardTitle className="flex items-center gap-2"><MessageSquareQuote className="size-4" /> From calls and comments</CardTitle>
                 <CardDescription>Each line changes the ranking. The quote shows where it came from.</CardDescription>
+                <LlmStatus llm={rec.llm} />
               </CardHeader>
               <CardContent className="space-y-3">
                 {[...byKind.entries()].map(([label, items]) => (
@@ -238,4 +239,17 @@ function Stat({ label, value }: { label: string; value: string | number }) {
       <div className="text-[11px] text-muted-foreground">{label}</div>
     </div>
   );
+}
+
+function LlmStatus({ llm }: { llm: RecommendationsResponse["llm"] }) {
+  if (!llm) return null;
+  const who = llm.provider ? `${llm.provider} (${llm.model})` : "";
+  const text =
+    llm.status === "cached" || llm.status === "live"
+      ? `Read by rules + ${who}: the LLM found ${llm.llm_signals ?? 0} signals, ${llm.added_by_llm ?? 0} beyond the rules. ` +
+        `${llm.input_tokens ?? 0} in / ${llm.output_tokens ?? 0} out tokens, $${(llm.cost_usd ?? 0).toFixed(5)}` +
+        (llm.status === "cached" ? " (saved result, no new API call)." : " (just ran).")
+      : llm.message ?? "";
+  const tone = llm.status === "error" ? "text-amber-700" : "text-muted-foreground";
+  return <p className={`text-xs ${tone}`}>{text}</p>;
 }

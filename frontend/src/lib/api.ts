@@ -93,6 +93,17 @@ export type RecommendationsResponse = {
   notes: string[];
   action_items: string[];
   counts: { recommended: number; excluded: number; total_deals: number };
+  llm?: {
+    status: "off" | "cached" | "live" | "not_run" | "error";
+    provider?: string;
+    model?: string;
+    message?: string;
+    input_tokens?: number;
+    output_tokens?: number;
+    cost_usd?: number;
+    llm_signals?: number;
+    added_by_llm?: number;
+  };
 };
 
 export type ClientDetail = {

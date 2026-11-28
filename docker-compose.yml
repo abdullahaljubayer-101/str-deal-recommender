@@ -26,6 +26,12 @@ services:
       # Local Postgres by default. To use Supabase, set DATABASE_URL in .env (see README).
       DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:postgres@db:5432/str}
       CORS_ORIGINS: http://localhost:3000
+      # Optional LLM reader (Part B). Set one key in .env; without a key the rules run alone.
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     depends_on:
       db:
         condition: service_healthy
