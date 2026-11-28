@@ -33,8 +33,9 @@ PROVIDERS = {
     "anthropic": ("ANTHROPIC_API_KEY", "claude-haiku-5-5", 0.10, 0.50),
     "openai": ("OPENAI_API_KEY", "gpt-5.4-nano", 0.20, 1.25),
 }
-PROMPT_VERSION = "v1"
-TIMEOUT = 30.0
+PROMPT_VERSION = "v2"
+TIMEOUT = 60.0
+CAP_WORDS = re.compile(r"\b(under|below|keep|cap|max|maximum|no more than|at most|limit)\b", re.I)
 
 VALUE_HELP = {
     "cash_cap": "integer dollars, e.g. 320000",
@@ -96,6 +97,8 @@ def build_prompt(client: dict, sources: list[dict], markets: list[dict]) -> tupl
         "You read notes about a short-term rental investor and extract signals that help rank property deals. "
         "Only use the signal kinds listed. Only report what the text actually says; do not guess. "
         "Each signal must cite one source id and copy a short exact quote from that source. "
+        "cash_cap is ONLY for an explicit ceiling on total cash (for example 'keep cash under $320K'); "
+        "a plain budget, a range or money available is NOT a cash_cap, because the budget is already known. "
         "Use strength 2 only when the client says something is a must or the most important thing, "
         "0.5 when it is a backup or conditional, otherwise 1. Reply with JSON only."
     )
@@ -109,15 +112,25 @@ def build_prompt(client: dict, sources: list[dict], markets: list[dict]) -> tupl
     return system, user
 
 
+RETRY_WAITS = (5, 15)  # seconds before the 2nd and 3rd try
+
+
 def _post(url: str, headers: dict, body: dict) -> dict:
-    for attempt in range(2):
-        r = httpx.post(url, headers=headers, json=body, timeout=TIMEOUT)
-        if r.status_code == 429 and attempt == 0:  # free-tier rate limit: wait once and retry
-            time.sleep(6)
+    """POST with retries for rate limits (429), server errors (5xx) and timeouts."""
+    for attempt in range(len(RETRY_WAITS) + 1):
+        last = attempt == len(RETRY_WAITS)
+        try:
+            r = httpx.post(url, headers=headers, json=body, timeout=TIMEOUT)
+        except (httpx.TimeoutException, httpx.TransportError):
+            if last:
+                raise
+            time.sleep(RETRY_WAITS[attempt])
+            continue
+        if (r.status_code == 429 or r.status_code >= 500) and not last:
+            time.sleep(RETRY_WAITS[attempt])
             continue
         r.raise_for_status()
         return r.json()
-    r.raise_for_status()
     return {}
 
 
@@ -185,8 +198,8 @@ def parse_and_validate(text: str, sources: list[dict], markets: list[dict], extr
                 value = int(float(value))
             except (TypeError, ValueError):
                 continue
-            if not 50_000 <= value <= 5_000_000:
-                continue
+            if not 50_000 <= value <= 5_000_000 or not CAP_WORDS.search(src["text"]):
+                continue  # a budget mention is not a cap; the LLM must quote real cap language
         elif kind in ("prefer_setting", "avoid_setting"):
             if value not in ("lake_mountain", "beach_coastal", "urban_hybrid"):
                 continue

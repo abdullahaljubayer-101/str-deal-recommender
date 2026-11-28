@@ -91,3 +91,12 @@ def test_list_page_never_calls_the_llm(monkeypatch, repo, snap):
     client = snap["clients"][0]
     _, st = insights.signals_for(client, snap, repo, live=False)
     assert st["status"] == "not_run"
+
+
+def test_budget_mention_is_not_accepted_as_cash_cap(snap, client05):
+    c, calls, fb = client05
+    sources = llm.client_sources(c, calls, fb)
+    onboarding = next(s for s in sources if "Budget around" in s["text"])
+    text = json.dumps({"signals": [{"kind": "cash_cap", "source_id": onboarding["id"],
+                                    "quote": "Budget around $275K", "value": 275000}]})
+    assert llm.parse_and_validate(text, sources, snap["markets"], "t") == []
