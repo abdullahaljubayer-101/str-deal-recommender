@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -34,6 +35,7 @@ class PostgresRepository:
         from psycopg_pool import ConnectionPool
 
         self.database_url = database_url
+        self._cache: tuple[float, str] | None = None
         self.ensure_seeded()
         self.pool = ConnectionPool(database_url, min_size=1, max_size=5,
                                    kwargs={"row_factory": dict_row, "prepare_threshold": None}, open=True)
@@ -52,14 +54,28 @@ class PostgresRepository:
             for name in ("seed.sql", "security.sql"):
                 conn.execute((data_dir / name).read_text())
 
+    # All five tables in one round trip. A remote database (Supabase) is ~250 ms away
+    # from Dhaka, so five separate queries made every page slow.
+    SNAPSHOT_SQL = """
+        SELECT json_build_object(
+          'markets',        (SELECT coalesce(json_agg(t ORDER BY t.id), '[]') FROM markets t),
+          'deals',          (SELECT coalesce(json_agg(t ORDER BY t.id), '[]') FROM deals t),
+          'clients',        (SELECT coalesce(json_agg(t ORDER BY t.id), '[]') FROM clients t),
+          'feedback',       (SELECT coalesce(json_agg(t ORDER BY t.created_at, t.id), '[]') FROM feedback t),
+          'call_summaries', (SELECT coalesce(json_agg(t ORDER BY t.call_date, t.id), '[]') FROM call_summaries t)
+        ) AS snap
+    """
+    CACHE_SECONDS = 60  # data only changes through this API, which clears the cache on write
+
     def snapshot(self) -> dict:
-        order = {"feedback": "created_at, id", "call_summaries": "call_date, id"}
-        out = {}
+        now = time.monotonic()
+        if self._cache and now - self._cache[0] < self.CACHE_SECONDS:
+            return json.loads(self._cache[1])
         with self.pool.connection() as conn:
-            for table in TABLES:
-                rows = conn.execute(f"SELECT * FROM {table} ORDER BY {order.get(table, 'id')}").fetchall()
-                out[table] = [_clean(dict(r)) for r in rows]
-        return out
+            snap = conn.execute(self.SNAPSHOT_SQL).fetchone()["snap"]
+        raw = json.dumps(snap)
+        self._cache = (now, raw)
+        return json.loads(raw)
 
     def add_feedback(self, client_id: str, deal_id: str, reaction: str, comment: str | None) -> dict:
         with self.pool.connection() as conn:
@@ -68,6 +84,7 @@ class PostgresRepository:
                 "VALUES (%s, %s, %s, %s, CURRENT_DATE) RETURNING *",
                 (client_id, deal_id, reaction, comment or ""),
             ).fetchone()
+        self._cache = None  # next read sees the new feedback
         return _clean(dict(row))
 
     def exists(self, table: str, key: str) -> bool:
