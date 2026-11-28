@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AlertTriangle, Compass, Lightbulb, MessageSquareQuote, Phone, ThumbsDown, ThumbsUp } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Compass, Lightbulb, MessageSquareQuote, Phone, ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "@/lib/api";
 import { FOCUS, money, pct, RULE, SETTING } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
@@ -14,8 +14,15 @@ export const dynamic = "force-dynamic";
 const TOP_N = 5;
 const SHOWN_SIGNALS = new Set(["unsure", "question", "timing_pass"]);
 
-export default async function ClientPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ClientPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ saved?: string; reaction?: string }>;
+}) {
   const { id } = await params;
+  const { saved, reaction } = await searchParams;
   const [clients, detail, rec] = await Promise.all([
     api.clients(),
     api.client(id).catch(() => null),
@@ -81,6 +88,18 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
           ))}
           {(p.wow_factors ?? []).map((w: string) => <Badge key={w} variant="outline">wow: {w}</Badge>)}
         </div>
+
+        {saved && (
+          <div className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm text-emerald-900">
+            <CheckCircle2 className="size-4" />
+            Saved {reaction === "up" ? "thumbs up" : "thumbs down"} on {saved}. Recommendations recalculated
+            {(() => {
+              const pos = rec.recommendations.findIndex((r) => r.deal_id === saved);
+              if (pos >= 0) return `: ${saved} is now #${pos + 1}.`;
+              return rec.excluded.some((e) => e.deal_id === saved) ? `: ${saved} moved to Filtered out.` : ".";
+            })()}
+          </div>
+        )}
 
         {/* Things the rep should know */}
         {(rec.notes.length > 0 || rec.action_items.length > 0) && (

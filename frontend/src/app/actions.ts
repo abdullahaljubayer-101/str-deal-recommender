@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { API_URL } from "@/lib/api";
 
 export type FeedbackState = { ok: boolean; message: string } | null;
@@ -19,5 +20,6 @@ export async function sendFeedback(_prev: FeedbackState, form: FormData): Promis
     return { ok: false, message: `Could not save feedback (${res.status}).` };
   }
   revalidatePath(`/clients/${client_id}`);
-  return { ok: true, message: `Saved ${reaction === "up" ? "thumbs up" : "thumbs down"} on ${deal_id}. List updated.` };
+  // The card may move to "Filtered out", so confirm at page level instead of inside the card.
+  redirect(`/clients/${client_id}?saved=${deal_id}&reaction=${reaction}`);
 }
