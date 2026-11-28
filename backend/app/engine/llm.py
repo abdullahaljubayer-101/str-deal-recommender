@@ -62,7 +62,7 @@ def config_from_env() -> LLMConfig | None:
     for name in order:
         key_env, model, p_in, p_out = PROVIDERS[name]
         key = os.getenv(key_env, "").strip()
-        if key and not key.startswith("your-"):
+        if key and not key.lower().startswith("your-"):
             return LLMConfig(name, os.getenv("LLM_MODEL") or model, key,
                              float(os.getenv("LLM_PRICE_IN", p_in)), float(os.getenv("LLM_PRICE_OUT", p_out)))
     return None
