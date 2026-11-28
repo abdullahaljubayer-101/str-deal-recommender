@@ -1,4 +1,14 @@
-# STR Search take-home: seed data
+# 📦 Data
+
+[⬅️ Back to README](../README.md) · [🔎 What I found in this data](../docs/DATA_NOTES.md)
+
+> 📌 The JSON files and `seed.sql` are **STR Search's originals, unchanged** (record IDs kept). The only file I added is **`security.sql`**, which turns on Row Level Security and adds two indexes. Docker loads both on first start, and the API does the same on a fresh Supabase project.
+
+---
+
+**Original notes from STR Search:**
+
+## STR Search take-home: seed data
 
 All data here is synthetic. Load it however you like:
 

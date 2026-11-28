@@ -167,3 +167,7 @@ def test_zero_cohost_fee_with_a_cohost_in_the_notes_is_flagged(snap):
 def test_beach_house_is_not_penalized_for_not_being_a_log_cabin(snap):
     d130 = next(r for r in rec(snap, "C-06")["recommendations"] if r["deal_id"] == "D-130")
     assert not any("cabin" in x["text"] for x in d130["reasons"])
+
+
+def test_this_tax_year_becomes_a_year_end_deadline(snap):
+    assert any("December 31" in n for n in rec(snap, "C-02")["notes"])

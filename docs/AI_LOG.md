@@ -1,6 +1,12 @@
-# Where AI helped, and where it got things wrong
+# 🤖 AI log: where AI helped, and where it got things wrong
 
-I built this with Claude as a coding assistant and reviewed every change. This log records real moments where the AI output was wrong and how I caught it.
+[⬅️ Back to README](../README.md)
+
+I built this with Claude as a coding assistant and reviewed every change.
+
+**✅ Where it helped:** project scaffolding, the hand-written shadcn components, the single-query SQL snapshot, test cases, and reading every comment and call for edge cases.
+
+**❌ Where it was wrong:** the table below lists real mistakes and how I caught each one. ⭐ For a quick read, see **#10** (Gemini thinks Florida is a drive from NJ) and **#8** (Gemini reads a budget as a hard cap).
 
 | # | What the AI did wrong | How I caught it | Fix |
 |---|---|---|---|
@@ -15,15 +21,4 @@ I built this with Claude as a coding assistant and reviewed every change. This l
 | 9 | 4 of 15 Gemini free-tier calls failed (3 timeouts, 1 HTTP error) on the first run. The app fell back to rules as designed, but those clients had no LLM signals. | Read the warm-up script's output. | 60 s timeout and up to 2 retries with backoff for timeouts, 429 and 5xx. |
 | 10 | Gemini said the markets "within a drive of northern NJ" were the Poconos plus Blue Ridge GA and four Florida markets. My validator only checked that the market IDs existed, so Florida deals got +5 "easy drive" points for C-01. It also tagged a call that names no market ("wants a beach place") as two Florida markets, and Columbus OH for "lives in Texas". | Read every saved LLM signal in Supabase next to its source text. | An LLM market signal may only use markets the source text actually names (market, town, region, state, or a home area for drive markets). Old saved rows are rechecked on load, so no new LLM call was needed. Test added. |
 
-## Data problems found in a full review (not AI mistakes, but worth showing)
-
-I went through every deal, client, comment and call summary and compared them with what the app does. All of these are fixed in the code and covered by tests:
-
-- **Data quality flags on deal cards** (shown to the rep, they don't change the ranking): D-117's mid revenue is 27% above its comps' median; D-101 is marked turnkey but has a $102K setup plan; D-141 plans an inground pool where the septic system limits pools; D-139 plans a pool on a sloped backyard; D-111 and D-130 are Florida beach houses whose analyst note says revenue was cut because "it isn't a true log cabin" (likely a copy-paste error); D-109 has no lot size.
-- **Beach houses lost points for not being log cabins** for clients who want a cabin feel. That penalty now only applies to lake and mountain deals.
-- **"Owns one STR in Bradenton"** was read as wanting Bradenton. Owning a house somewhere is no longer a market preference.
-- **C-07 has a 0% co-host fee** but plans to use a co-host, so their cash flow looks too good. The rep now gets a note to confirm the fee.
-- **C-02 wants to offset income "this tax year".** First-year depreciation only counts if the house is in service by December 31, so this is now shown as a deadline.
-- **C-08 wants skiing "above all"** but Poconos houses with no ski access still ranked near the top. The no-ski penalty is now stronger.
-- **Clients who named specific markets** saw deals from other markets ranked almost as high (C-15, Florida only, had a Poconos house at #2). Deals outside the named markets now get a small penalty.
-- **Scores tied at 100** (capped) were ordered by chance. The uncapped score now breaks the tie.
+🔎 Data problems that weren't AI mistakes are in [DATA_NOTES.md](DATA_NOTES.md).

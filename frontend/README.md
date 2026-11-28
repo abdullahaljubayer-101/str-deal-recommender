@@ -1,36 +1,66 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 🖥️ Frontend (Next.js)
 
-## Getting Started
+[⬅️ Back to README](../README.md) · [🏗️ Architecture](../docs/ARCHITECTURE.md)
 
-First, run the development server:
+The **rep screen**: Next.js 15 App Router, React 19, TypeScript, Tailwind v4 and shadcn/ui.
+
+## ▶️ Run
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+docker compose up --build           # from the repo root: http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+For local development without Docker (the API must be running on :8000):
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm install && npm run dev          # API_URL defaults to http://localhost:8000
+npm run lint                        # ESLint; `npx tsc --noEmit` for types
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## 🧭 The screen
 
-## Learn More
+`/` opens the first client. Everything is on one page, `/clients/C-01`:
 
-To learn more about Next.js, take a look at the following resources:
+**📋 Sidebar:** all 15 clients with their focus and number of fitting deals, and a 🟠 dot when something needs attention (a deadline or an open question).
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+**👤 Main panel:**
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Part | Shows |
+|---|---|
+| Header | Summary, profile badges, and the **cash limit** actually used (it can come from a call) |
+| 📝 Notes + ✅ actions | Cash cap changes, deadlines, liked-but-excluded deals, open questions |
+| 🏆 **Top picks** | 5 best deals: cash needed, CoC low/mid/high, score, explanation, +/− reasons, ⚠️ data checks, 👍👎 form. More deals behind "Show them" |
+| 🚫 **Filtered out** | Every excluded deal and the rule(s) it broke |
+| 💬 **What we learned** | Signals from notes, calls and comments, with quotes and source (rules or LLM), plus LLM status and cost |
+| 🧭 **Where to buy** | Top 3 market suggestions with reasons |
+| 🕘 **History** | Past reactions and call summaries |
 
-## Deploy on Vercel
+## 🔁 Data flow
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```mermaid
+flowchart LR
+    P[📄 page.tsx<br/>server component] -- fetch --> A[🔌 FastAPI]
+    F[👍👎 feedback-form.tsx] -- server action --> S[actions.ts]
+    S -- POST /feedback --> A
+    S -- revalidate + redirect<br/>?saved=D-xxx --> P
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- **Pages render on the server** (`fetch` with `cache: "no-store"`), so the browser never needs the API URL.
+- **Feedback uses a server action.** It posts, refreshes the page data, and redirects with `?saved=`, so a banner says where the deal moved, even if it left Top picks.
+
+## 🗂️ Layout
+
+```
+src/
+├── app/
+│   ├── page.tsx                 ↪️ redirects to the first client
+│   ├── clients/[id]/page.tsx    👤 sidebar + client page with tabs
+│   └── actions.ts               👍👎 feedback server action
+├── components/
+│   ├── deal-card.tsx            🏠 one deal: numbers, reasons, data checks
+│   ├── feedback-form.tsx        ✍️ thumbs + comment
+│   └── ui/                      🧱 shadcn components (button, card, badge, tabs, textarea, separator)
+└── lib/
+    ├── api.ts                   🔌 typed API client
+    └── format.ts                💲 money and % formatting
+```
